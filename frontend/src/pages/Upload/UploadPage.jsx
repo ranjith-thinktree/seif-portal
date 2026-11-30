@@ -97,6 +97,7 @@ const UploadPage = () => {
   const [preview, setPreview] = useState(null);
   const [showPreview, setShowPreview] = useState(false);
   const [error, setError] = useState(null);
+  const [uploadAlert, setUploadAlert] = useState(null);
   const [success, setSuccess] = useState(null);
   const fileInputRef = useRef(null);
 
@@ -234,20 +235,29 @@ const UploadPage = () => {
         upload_type: "student", // for filtering/sorting
       }));
 
-      const employmentUploads = (employmentResult.data || []).map((upload) => ({
-        ...upload,
-        type: "Employment Data",
-        upload_type: "employment", // for filtering/sorting
-        // Map employment fields to match student upload structure
-        file_url: upload.file_url || "",
-        total_records: upload.total_records || 0,
-        status: upload.status || "completed",
-        file_name: upload.file_name || "",
-        created_at: upload.created_at,
-        reviewed_at: upload.reviewed_at || null,
-        uploaded_by_name: upload.uploaded_by_name || "Partner",
-        reviewed_by_name: upload.reviewed_by_name || "-",
-      }));
+      const employmentUploads = (employmentResult.data || [])
+        .filter((upload) => {
+          const status = String(upload.status || "").toLowerCase();
+          if (["processing", "failed", "error"].includes(status)) return false;
+          const processed = Number(upload.records_processed || 0);
+          const failed = Number(upload.records_failed || 0);
+          return processed > 0 || failed === 0;
+        })
+        .map((upload) => ({
+          id: upload.id,
+          type: "Employment Data",
+          upload_type: "employment",
+          file_url: upload.file_url || "",
+          total_records: upload.total_records || 0,
+          records_processed: upload.records_processed || 0,
+          status: upload.status || "completed",
+          file_name: upload.file_name || "",
+          version: upload.version,
+          created_at: upload.created_at,
+          reviewed_at: upload.reviewed_at || null,
+          uploaded_by_name: upload.uploaded_by_name || "Partner",
+          reviewed_by_name: upload.reviewed_by_name || "-",
+        }));
 
       // Merge both arrays
       let filteredData = [...studentUploads, ...employmentUploads];
@@ -425,6 +435,35 @@ const UploadPage = () => {
     fileInputRef.current?.click();
   };
 
+  const toErrorLines = (errors) =>
+    (Array.isArray(errors) ? errors : [])
+      .map((item) =>
+        typeof item === "string"
+          ? item
+          : item?.error || item?.message || "",
+      )
+      .filter(Boolean);
+
+  const showUploadAlert = (payload) => {
+    const message =
+      typeof payload === "string"
+        ? payload
+        : payload?.message || "Upload failed. Please try again.";
+    const errors = toErrorLines(payload?.errors);
+    const isDuplicate = /duplicate/i.test(
+      `${message} ${errors.join(" ")}`,
+    );
+
+    setUploadAlert({
+      title: isDuplicate ? "Duplicate records detected" : "Upload failed",
+      message,
+      errors: errors.slice(0, 20),
+      totalErrors: payload?.totalErrors || errors.length,
+      helpText: payload?.helpText || null,
+    });
+    toast.error(message);
+  };
+
   /**
    * Handle upload and validate
    */
@@ -452,14 +491,16 @@ const UploadPage = () => {
       console.error("Upload error:", err);
       const errorMessage =
         err.response?.data?.message || "Upload failed. Please try again.";
-      const errors = err.response?.data?.errors || [];
-
-      setError({
+      const errors = toErrorLines(err.response?.data?.errors);
+      const alertPayload = {
         message: errorMessage,
-        errors: errors,
-        totalErrors: err.response?.data?.totalErrors || 0,
+        errors,
+        totalErrors: err.response?.data?.totalErrors || errors.length,
         helpText: err.response?.data?.helpText || null,
-      });
+      };
+
+      setError(alertPayload);
+      showUploadAlert(alertPayload);
     } finally {
       setIsUploading(false);
     }
@@ -494,12 +535,20 @@ const UploadPage = () => {
       }
     } catch (err) {
       console.error("Confirm upload error:", err);
-      setError({
+      const errors = toErrorLines(err.response?.data?.errors);
+      const alertPayload = {
         message:
           err.response?.data?.message ||
           "Failed to confirm upload. Please try again.",
-        errors: [],
-      });
+        errors,
+        totalErrors: err.response?.data?.totalErrors || errors.length,
+        helpText: err.response?.data?.helpText || null,
+      };
+
+      setShowPreview(false);
+      setPreview(null);
+      setError(alertPayload);
+      showUploadAlert(alertPayload);
     } finally {
       setIsUploading(false);
     }
@@ -680,19 +729,26 @@ const UploadPage = () => {
           setEmploymentSuccess(null);
         }, 2000);
       } else {
-        setEmploymentError({
+        const alertPayload = {
           message: result.message || "Upload failed",
-          errors: result.errors || [],
-        });
+          errors: toErrorLines(result.errors),
+          totalErrors: result.totalErrors || result.failed || 0,
+        };
+        setEmploymentError(alertPayload);
+        showUploadAlert(alertPayload);
       }
     } catch (err) {
       console.error("Employment upload error:", err);
-      setEmploymentError({
+      const errors = toErrorLines(err.response?.data?.errors);
+      const alertPayload = {
         message:
           err.response?.data?.message ||
           "Failed to upload employment data. Please try again.",
-        errors: err.response?.data?.errors || [],
-      });
+        errors,
+        totalErrors: err.response?.data?.totalErrors || errors.length,
+      };
+      setEmploymentError(alertPayload);
+      showUploadAlert(alertPayload);
     } finally {
       setIsEmploymentUploading(false);
     }
@@ -1501,6 +1557,45 @@ const UploadPage = () => {
         )}
       </div>
       {/* Employment Period Modal */}
+      {uploadAlert && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-[80] p-4">
+          <div className="bg-white rounded-lg shadow-xl max-w-lg w-full p-6">
+            <h3 className="text-lg font-semibold text-destructive">
+              {uploadAlert.title}
+            </h3>
+            <p className="text-sm text-foreground mt-3">{uploadAlert.message}</p>
+            {uploadAlert.helpText && (
+              <p className="mt-3 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-800">
+                {uploadAlert.helpText}
+              </p>
+            )}
+            {uploadAlert.errors.length > 0 && (
+              <ul className="mt-3 max-h-64 overflow-y-auto space-y-1.5 text-sm text-destructive">
+                {uploadAlert.errors.map((line, index) => (
+                  <li key={index} className="list-disc list-inside">
+                    {line}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {uploadAlert.totalErrors > uploadAlert.errors.length && (
+              <p className="mt-2 text-xs text-muted-foreground">
+                Showing {uploadAlert.errors.length} of {uploadAlert.totalErrors}{" "}
+                issues.
+              </p>
+            )}
+            <div className="mt-6 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setUploadAlert(null)}
+                className="px-4 py-2 bg-primary-500 text-white rounded-lg font-medium hover:bg-primary-600"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       <EmploymentPeriodModal
         isOpen={showEmpPeriodModal}
         onClose={() => {

@@ -85,14 +85,9 @@ const buildRecipientVisibility = (userId, role, alias = '') => {
   };
 };
 
-const buildInboxVisibilityClause = (role, alias = '') => {
-  const prefix = alias ? `${alias}.` : '';
-  const normalized = normalizeRole(role);
-
-  if (ADMIN_FAMILY.includes(normalized)) {
-    return ` AND (${prefix}alert_type NOT LIKE 'refurbishment%' OR ${prefix}alert_type IS NULL)`;
-  }
-
+const buildInboxVisibilityClause = () => {
+  // Refurbishment and upgradation alerts belong in the common Inbox
+  // as well as the Refurbishment tab.
   return '';
 };
 
@@ -335,7 +330,6 @@ const getUserNotifications = async (userId, role, filters = {}) => {
       params.push(searchPattern, searchPattern);
     }
 
-    // Hide admin-only refurbishment alerts from the generic inbox list
     whereClause += buildInboxVisibilityClause(role);
     whereClause += buildPartnerFacingCertHideClause(role);
 
@@ -677,8 +671,8 @@ const getGroupedNotifications = async (userId, role, filters = {}) => {
       params.push(searchPattern, searchPattern);
     }
 
-    // Get center notifications (individual, not grouped)
-    // Excludes refurbishment notifications — those are shown only in the Refurbishment > Alerts tab
+    // Get center notifications (individual, not grouped).
+    // Refurbishment rows are returned by the refurbishment query below.
     const centerQuery = `
       SELECT 
         n.id,
@@ -747,9 +741,24 @@ const getGroupedNotifications = async (userId, role, filters = {}) => {
         n.payload,
         'refurbishment' as notification_type,
         CASE
-          WHEN n.alert_type = 'refurbishment'
-               AND rr_center.id IS NOT NULL
-          THEN 1
+          WHEN n.alert_type = 'refurbishment' THEN COALESCE((
+            SELECT srn.partner_responded
+            FROM scheduled_refurbishment_notifications srn
+            WHERE srn.id = NULLIF(JSON_UNQUOTE(JSON_EXTRACT(n.payload, '$.scheduledNotificationId')), 'null')
+               OR (
+                 (n.payload IS NULL OR JSON_EXTRACT(n.payload, '$.scheduledNotificationId') IS NULL)
+                 AND n.related_entity_type = 'center'
+                 AND srn.center_id = n.related_entity_id
+                 AND ABS(TIMESTAMPDIFF(SECOND, srn.created_at, n.created_at)) <= 180
+               )
+            ORDER BY
+              CASE
+                WHEN srn.id = NULLIF(JSON_UNQUOTE(JSON_EXTRACT(n.payload, '$.scheduledNotificationId')), 'null') THEN 0
+                ELSE 1
+              END,
+              ABS(TIMESTAMPDIFF(SECOND, srn.created_at, n.created_at)) ASC
+            LIMIT 1
+          ), 0)
           ELSE 0
         END AS partner_responded,
         CASE
@@ -760,9 +769,6 @@ const getGroupedNotifications = async (userId, role, filters = {}) => {
           ELSE 0
         END AS acknowledgment_submitted
       FROM notifications n
-      LEFT JOIN refurbishment_requests rr_center
-        ON rr_center.center_id = n.related_entity_id
-        AND n.alert_type = 'refurbishment'
       LEFT JOIN refurbishment_requests rr_request
         ON rr_request.id = n.related_entity_id
         AND n.related_entity_type = 'refurbishment_request'
@@ -772,13 +778,11 @@ const getGroupedNotifications = async (userId, role, filters = {}) => {
       ORDER BY n.created_at ${sortBy === 'oldest' ? 'ASC' : 'DESC'}
     `;
 
-    // Execute all three queries
+    // Execute all three queries.
+    // Admin and partner both see refurbishment/upgradation alerts in this inbox.
     const [centerNotifications] = await pool.query(centerQuery, params);
     const [uploadGroupedResults] = await pool.query(uploadQuery, params);
-    // Refurbishment notifications only appear in partner inbox;
-    // admin sees them in the Refurbishment > Alerts tab instead.
-    const [refurbishmentResults] =
-      normalizedRole === 'PARTNER' ? await pool.query(refurbishmentQuery, params) : [[]];
+    const [refurbishmentResults] = await pool.query(refurbishmentQuery, params);
 
     // Employment upload notifications (rejected/approved by admin)
     const employmentQuery = `
@@ -1492,7 +1496,15 @@ const getRefurbishmentDetails = async (notificationId, userId, partnerId) => {
             AND n.related_entity_type = 'center'
             AND n.related_entity_id = srn.center_id
           )
-          OR (n.alert_type = 'refurbishment' AND n.related_entity_id = srn.center_id)
+          OR (
+            n.alert_type = 'refurbishment'
+            AND srn.id = NULLIF(JSON_UNQUOTE(JSON_EXTRACT(n.payload, '$.scheduledNotificationId')), 'null')
+          )
+          OR (
+            n.alert_type = 'refurbishment'
+            AND (n.payload IS NULL OR JSON_EXTRACT(n.payload, '$.scheduledNotificationId') IS NULL)
+            AND n.related_entity_id = srn.center_id
+          )
         )
       JOIN centers c ON srn.center_id = c.id
       JOIN partners p ON srn.partner_id = p.id
@@ -1502,7 +1514,11 @@ const getRefurbishmentDetails = async (notificationId, userId, partnerId) => {
         AND n.type = 'alert'
         AND n.alert_type IN ('refurbishment', 'refurbishment_reinitiated')
       ORDER BY
-        CASE WHEN n.related_entity_id = srn.id THEN 0 ELSE 1 END,
+        CASE
+          WHEN srn.id = NULLIF(JSON_UNQUOTE(JSON_EXTRACT(n.payload, '$.scheduledNotificationId')), 'null') THEN 0
+          WHEN n.related_entity_id = srn.id THEN 1
+          ELSE 2
+        END,
         (srn.partner_responded = 0) DESC,
         srn.updated_at DESC
       LIMIT 1
@@ -1778,7 +1794,15 @@ const submitRefurbishmentResponse = async (
             AND n.related_entity_type = 'center'
             AND n.related_entity_id = srn.center_id
           )
-          OR (n.alert_type = 'refurbishment' AND n.related_entity_id = srn.center_id)
+          OR (
+            n.alert_type = 'refurbishment'
+            AND srn.id = NULLIF(JSON_UNQUOTE(JSON_EXTRACT(n.payload, '$.scheduledNotificationId')), 'null')
+          )
+          OR (
+            n.alert_type = 'refurbishment'
+            AND (n.payload IS NULL OR JSON_EXTRACT(n.payload, '$.scheduledNotificationId') IS NULL)
+            AND n.related_entity_id = srn.center_id
+          )
         )
       WHERE n.id = ?
         AND u.id = ?
@@ -1787,7 +1811,11 @@ const submitRefurbishmentResponse = async (
         AND n.alert_type IN ('refurbishment', 'refurbishment_reinitiated')
         AND srn.partner_responded = 0
       ORDER BY
-        CASE WHEN n.related_entity_id = srn.id THEN 0 ELSE 1 END,
+        CASE
+          WHEN srn.id = NULLIF(JSON_UNQUOTE(JSON_EXTRACT(n.payload, '$.scheduledNotificationId')), 'null') THEN 0
+          WHEN n.related_entity_id = srn.id THEN 1
+          ELSE 2
+        END,
         srn.updated_at DESC
       LIMIT 1
     `,

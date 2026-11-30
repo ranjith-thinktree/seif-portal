@@ -869,7 +869,24 @@ class RefurbishmentService {
         }
       }
 
-      // 7. Create admin notification
+      const [submitMeta] = await connection.query(
+        `SELECT p.name AS partner_name, c.center_name
+         FROM refurbishment_requests rr
+         JOIN centers c ON c.id = rr.center_id
+         JOIN partners p ON p.id = c.partner_id
+         WHERE rr.id = ?
+         LIMIT 1`,
+        [refurbishmentRequestId]
+      );
+      const submittedPartnerName = submitMeta?.[0]?.partner_name || 'A partner';
+      const submittedCenterName = submitMeta?.[0]?.center_name || 'a center';
+      const upgradationNote = upgradation
+        ? ' Upgradation details were included.'
+        : '';
+      const submittedTitle = 'Partner Submitted Refurbishment Request';
+      const submittedMessage = `${submittedPartnerName} submitted a refurbishment request for ${submittedCenterName}.${upgradationNote}`;
+
+      // 7. Create admin notification for the common Inbox
       const notificationUuid = uuidv4();
       await connection.query(
         `INSERT INTO notifications (
@@ -878,14 +895,13 @@ class RefurbishmentService {
            related_entity_type, related_entity_id,
            is_read, created_at
          ) VALUES (
-           ?, 'ADMIN', 'alert', 'refurbishment',
-           'Partner Submitted Refurbishment Request',
-           'Partner has submitted their selections for refurbishment request',
+           ?, 'ADMIN', 'alert', 'refurbishment_response',
+           ?, ?,
            NULL,
-           'request', ?,
+           'refurbishment_request', ?,
            0, NOW()
          )`,
-        [notificationUuid, requestId]
+        [notificationUuid, submittedTitle, submittedMessage, refurbishmentRequestId]
       );
 
       // 8. Commit transaction
@@ -920,11 +936,11 @@ class RefurbishmentService {
         const socketPayload = {
           id: notificationUuid,
           type: 'alert',
-          alert_type: 'refurbishment',
-          title: 'Partner Submitted Refurbishment Request',
-          message: 'Partner has submitted their selections for refurbishment request',
-          related_entity_type: 'request',
-          related_entity_id: requestId,
+          alert_type: 'refurbishment_response',
+          title: submittedTitle,
+          message: submittedMessage,
+          related_entity_type: 'refurbishment_request',
+          related_entity_id: refurbishmentRequestId,
           is_read: false,
           created_at: new Date().toISOString(),
         };
@@ -1468,9 +1484,15 @@ class RefurbishmentService {
    * @param {string} centerId - Center UUID
    * @param {string} partnerId - Partner UUID
    * @param {string} message - Optional custom message
+   * @param {string|null} scheduledNotificationId - The send this inbox item belongs to
    * @returns {Promise<Object>} { notificationId, sentAt }
    */
-  static async sendRefurbishmentNotification(centerId, partnerId, message = null) {
+  static async sendRefurbishmentNotification(
+    centerId,
+    partnerId,
+    message = null,
+    scheduledNotificationId = null
+  ) {
     try {
       const notificationId = uuidv4();
       const sentAt = new Date();
@@ -1527,10 +1549,19 @@ class RefurbishmentService {
       await db.query(
         `INSERT INTO notifications (
           id, recipient_id, type, alert_type, title, message, 
-          related_entity_type, related_entity_id, is_read, sent_via, created_at
+          related_entity_type, related_entity_id, is_read, sent_via, payload, created_at
         ) VALUES (?, ?, 'alert', 'refurbishment', 'Refurbishment Eligibility Notification', ?,
-          'center', ?, 0, 'in_app', ?)`,
-        [notificationId, recipientId, defaultMessage, centerId, sentAt]
+          'center', ?, 0, 'in_app', ?, ?)`,
+        [
+          notificationId,
+          recipientId,
+          defaultMessage,
+          centerId,
+          scheduledNotificationId
+            ? JSON.stringify({ scheduledNotificationId })
+            : null,
+          sentAt,
+        ]
       );
 
       // Emit real-time WebSocket notification
@@ -1546,14 +1577,57 @@ class RefurbishmentService {
         created_at: sentAt.toISOString(),
       });
 
+      const sentLabel = sentAt.toLocaleString('en-IN', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: true,
+      });
+      const adminNoticeId = uuidv4();
+      const adminNoticeTitle = 'Refurbishment request sent';
+      const adminNoticeMessage = `A refurbishment / upgradation request was sent to ${partnerName} for ${centerName} on ${sentLabel}.`;
+      await db.query(
+        `INSERT INTO notifications (
+          id, recipient_role, type, alert_type, title, message,
+          related_entity_type, related_entity_id, is_read, sent_via, created_at
+        ) VALUES (?, 'ADMIN', 'alert', 'refurbishment_request_sent', ?, ?,
+          'center', ?, 0, 'in_app', ?)`,
+        [adminNoticeId, adminNoticeTitle, adminNoticeMessage, centerId, sentAt]
+      );
+      const adminSocketPayload = {
+        id: adminNoticeId,
+        type: 'alert',
+        alert_type: 'refurbishment_request_sent',
+        title: adminNoticeTitle,
+        message: adminNoticeMessage,
+        related_entity_type: 'center',
+        related_entity_id: centerId,
+        is_read: false,
+        created_at: sentAt.toISOString(),
+      };
+      emitToRole('ADMIN', 'notification:new', adminSocketPayload);
+      emitToRole('SUPER_ADMIN', 'notification:new', adminSocketPayload);
+
       // Note: Notification tracking is now handled by scheduled_notification_executions table
       // No need to update centers table anymore
+
+      const { fireEmail } = require('../../../services/emailDispatch.service');
+      fireEmail(
+        'refurbishment.sent_admin',
+        {
+          partnerName,
+          centerName,
+          date: sentLabel,
+        },
+        { audience: 'admin' }
+      );
 
       // Send partner email (template #1) — same for eligible and non-eligible centers
       if (partnerEmail) {
         const due = new Date();
         due.setDate(due.getDate() + 14);
-        const { fireEmail } = require('../../../services/emailDispatch.service');
         fireEmail(
           'refurbishment.eligible_partner',
           {
@@ -3996,6 +4070,18 @@ class RefurbishmentService {
           is_read: false,
           created_at: new Date().toISOString(),
         });
+
+        const { fireEmail } = require('../../../services/emailDispatch.service');
+        fireEmail(
+          'refurbishment.completed_partner',
+          {
+            partnerName: requestData.partner_name,
+            centerName: requestData.center_name,
+            date: new Date().toLocaleDateString('en-IN'),
+            adminName: admin[0]?.full_name || 'SEIF Portal',
+          },
+          { audience: 'partner', partnerId: requestData.partner_id }
+        );
       }
 
       console.log(
@@ -4369,8 +4455,8 @@ class RefurbishmentService {
         for (const file of data.fileUrls) {
           await connection.query(
             `INSERT INTO refurbishment_request_course_attachments
-               (id, refurbishment_request_id, file_url, file_name, file_size_bytes, file_mime_type, uploaded_by, attachment_type, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, 'partner_completion', NOW())`,
+               (id, refurbishment_request_id, course_id, file_url, file_name, file_size_bytes, file_mime_type, uploaded_by, attachment_type, created_at)
+             VALUES (?, ?, NULL, ?, ?, ?, ?, ?, 'partner_completion', NOW())`,
             [
               uuidv4(),
               requestId,
@@ -4378,7 +4464,7 @@ class RefurbishmentService {
               file.name || 'acknowledgment_file',
               file.size || null,
               file.type || null,
-              data.userId || null,
+              data.userId,
             ]
           );
         }

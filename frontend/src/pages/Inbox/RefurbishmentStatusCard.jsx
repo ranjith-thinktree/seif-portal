@@ -98,6 +98,69 @@ const RefurbishmentStatusCard = ({
             </svg>
           ),
         };
+      case "refurbishment_request_sent":
+        return {
+          label: "Request Sent",
+          badgeCls: "bg-green-100 text-green-700 border border-green-200",
+          iconCls: "text-green-600",
+          icon: (
+            <svg
+              className="h-10 w-10"
+              fill="none"
+              stroke="currentColor"
+              viewBox="0 0 24 24"
+            >
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeWidth={2}
+                d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"
+              />
+            </svg>
+          ),
+        };
+      case "refurbishment_response":
+        return {
+          label: "Partner Submitted",
+          badgeCls: "bg-yellow-100 text-yellow-700 border border-yellow-200",
+          iconCls: "text-yellow-500",
+          icon: (
+            <svg
+              className="h-10 w-10"
+              fill="none"
+              stroke="currentColor"
+              viewBox="0 0 24 24"
+            >
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeWidth={2}
+                d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"
+              />
+            </svg>
+          ),
+        };
+      case "refurbishment_partner_acknowledgment":
+        return {
+          label: "Acknowledgment Received",
+          badgeCls: "bg-sky-100 text-sky-800 border border-sky-300",
+          iconCls: "text-sky-500",
+          icon: (
+            <svg
+              className="h-10 w-10"
+              fill="none"
+              stroke="currentColor"
+              viewBox="0 0 24 24"
+            >
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeWidth={2}
+                d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"
+              />
+            </svg>
+          ),
+        };
       case "refurbishment_request":
         return {
           label: "Submitted",

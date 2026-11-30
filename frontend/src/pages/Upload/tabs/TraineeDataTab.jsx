@@ -112,7 +112,7 @@ const TraineeDataTab = ({
             <div className="flex-1">
               <h3 className="font-semibold text-destructive">Upload Failed</h3>
               <p className="text-destructive/90 text-sm mt-1">
-                {error.message}
+                {typeof error === "string" ? error : error.message}
               </p>
 
               {error.helpText && (

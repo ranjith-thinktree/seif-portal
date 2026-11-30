@@ -52,27 +52,30 @@ class DashboardService {
 
       // Get pending uploads
       const [pendingUploadsResult] = await db.query(
-        `SELECT COUNT(*) as total 
-         FROM data_uploads 
-         WHERE partner_id = ? AND status = ?`,
+        `SELECT COUNT(*) as total
+         FROM data_uploads du
+         WHERE du.partner_id = ? AND du.status = ? AND du.deleted_at IS NULL
+           AND EXISTS (SELECT 1 FROM uploaded_students us WHERE us.data_upload_id = du.id)`,
         [partnerId, 'pending']
       );
       const pendingUploads = pendingUploadsResult[0].total;
 
       // Get approved uploads count
       const [approvedUploadsResult] = await db.query(
-        `SELECT COUNT(*) as total 
-         FROM data_uploads 
-         WHERE partner_id = ? AND status = ?`,
+        `SELECT COUNT(*) as total
+         FROM data_uploads du
+         WHERE du.partner_id = ? AND du.status = ? AND du.deleted_at IS NULL
+           AND EXISTS (SELECT 1 FROM uploaded_students us WHERE us.data_upload_id = du.id)`,
         [partnerId, 'approved']
       );
       const approvedUploads = approvedUploadsResult[0].total;
 
       // Get rejected uploads count
       const [rejectedUploadsResult] = await db.query(
-        `SELECT COUNT(*) as total 
-         FROM data_uploads 
-         WHERE partner_id = ? AND status = ?`,
+        `SELECT COUNT(*) as total
+         FROM data_uploads du
+         WHERE du.partner_id = ? AND du.status = ? AND du.deleted_at IS NULL
+           AND EXISTS (SELECT 1 FROM uploaded_students us WHERE us.data_upload_id = du.id)`,
         [partnerId, 'rejected']
       );
       const rejectedUploads = rejectedUploadsResult[0].total;
@@ -88,10 +91,12 @@ class DashboardService {
 
       // Get recent uploads (last 5)
       const [recentUploads] = await db.query(
-        `SELECT id, file_name, status, created_at, total_records
-         FROM data_uploads 
-         WHERE partner_id = ? 
-         ORDER BY created_at DESC 
+        `SELECT du.id, du.file_name, du.status, du.created_at, du.total_records
+         FROM data_uploads du
+         WHERE du.partner_id = ?
+           AND du.deleted_at IS NULL
+           AND EXISTS (SELECT 1 FROM uploaded_students us WHERE us.data_upload_id = du.id)
+         ORDER BY du.created_at DESC
          LIMIT 5`,
         [partnerId]
       );

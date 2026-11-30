@@ -208,7 +208,8 @@ class CronService {
     const result = await RefurbishmentService.sendRefurbishmentNotification(
       queueItem.center_id,
       queueItem.partner_id,
-      queueItem.message
+      queueItem.message,
+      queueItem.scheduled_notification_id
     );
 
     const executionId = uuidv4();

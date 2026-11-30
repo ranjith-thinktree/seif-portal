@@ -45,14 +45,14 @@
     "multer": "^2.0.2",
     "mysql2": "^3.22.3",
     "node-cron": "^4.2.1",
-    "nodemailer": "^6.9.8",
+    "nodemailer": "^10.6.1",
     "pdfkit": "^0.18.0",
     "react-toastify": "^11.0.5",
     "redis": "^4.6.11",
     "socket.io": "^4.8.1",
     "socket.io-client": "^4.8.1",
     "string-similarity": "^4.0.4",
-    "uuid": "^9.0.1",
+    "uuid": "^11.1.1",
     "winston": "^3.11.0"
   },
   "devDependencies": {

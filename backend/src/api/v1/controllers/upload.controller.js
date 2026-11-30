@@ -284,13 +284,33 @@ const uploadCSV = async (req, res, next) => {
       // Clean up uploaded file
       fs.unlinkSync(filePath);
 
-      return res.status(400).json({
+      return res.status(409).json({
         success: false,
+        code: 'DUPLICATE_BATCHES',
         message:
-          'Duplicate batch data detected. The following batches already exist in the system:',
+          'Duplicate batch data detected. The following batches already exist in the system. Nothing was uploaded.',
         errors: duplicateBatchErrors,
         totalErrors: duplicateBatchErrors.length,
         helpText: 'Please use different batch numbers or check existing data before uploading.',
+      });
+    }
+
+    const duplicateStudentErrors = await uploadService.findDuplicateStudentErrors(
+      partnerId,
+      centerMap
+    );
+
+    if (duplicateStudentErrors.length > 0) {
+      fs.unlinkSync(filePath);
+
+      return res.status(409).json({
+        success: false,
+        code: 'DUPLICATE_STUDENTS',
+        message: `Duplicate records detected. ${duplicateStudentErrors.length} student record(s) already exist or are repeated in this file. Nothing was uploaded.`,
+        errors: duplicateStudentErrors.slice(0, 50),
+        totalErrors: duplicateStudentErrors.length,
+        helpText:
+          'Remove the duplicate rows and upload only new students. This file was not added to Upload History.',
       });
     }
 
@@ -404,6 +424,7 @@ const uploadCSV = async (req, res, next) => {
  * POST /api/v1/uploads/confirm
  */
 const confirmUpload = async (req, res, next) => {
+  let dataUploadId = null;
   try {
     const { filePath, fileName } = req.body;
 
@@ -471,8 +492,29 @@ const confirmUpload = async (req, res, next) => {
       });
     }
 
+    const duplicateStudentErrors = await uploadService.findDuplicateStudentErrors(
+      partnerId,
+      centerMap
+    );
+
+    if (duplicateStudentErrors.length > 0) {
+      if (fs.existsSync(filePath)) {
+        fs.unlinkSync(filePath);
+      }
+
+      return res.status(409).json({
+        success: false,
+        code: 'DUPLICATE_STUDENTS',
+        message: `Duplicate records detected. ${duplicateStudentErrors.length} student record(s) already exist or are repeated in this file. Nothing was uploaded.`,
+        errors: duplicateStudentErrors.slice(0, 50),
+        totalErrors: duplicateStudentErrors.length,
+        helpText:
+          'Remove the duplicate rows and upload only new students. This file was not added to Upload History.',
+      });
+    }
+
     // Create data upload record (initially with local disk path)
-    const dataUploadId = await uploadService.createDataUpload({
+    dataUploadId = await uploadService.createDataUpload({
       partnerId,
       fileName,
       fileUrl: filePath,
@@ -549,6 +591,14 @@ const confirmUpload = async (req, res, next) => {
     });
   } catch (error) {
     console.error('CONFIRM_UPLOAD_ERROR:', error.message);
+    // A failed save must not leave a history row or staging data behind.
+    if (dataUploadId) {
+      try {
+        await uploadService.discardFailedDataUpload(dataUploadId);
+      } catch (cleanupError) {
+        console.error('Failed to discard incomplete upload:', cleanupError.message);
+      }
+    }
     // Clean up uploaded file if it exists
     if (req.body.filePath && fs.existsSync(req.body.filePath)) {
       fs.unlinkSync(req.body.filePath);

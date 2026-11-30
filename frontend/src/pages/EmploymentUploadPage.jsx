@@ -17,7 +17,7 @@ import {
  * EmploymentUploadPage - Two-tab interface for employment data management
  *
  * Tab 1: Upload employment CSV with drag-drop
- * Tab 2: Upload history with error logs
+ * Tab 2: Upload history for files that were saved
  */
 const EmploymentUploadPage = () => {
   const [activeTab, setActiveTab] = useState("upload"); // 'upload' or 'history'
@@ -27,8 +27,6 @@ const EmploymentUploadPage = () => {
   const [dragActive, setDragActive] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
-  const [selectedUpload, setSelectedUpload] = useState(null);
-  const [showErrorModal, setShowErrorModal] = useState(false);
   const [templatePeriod, setTemplatePeriod] = useState("all");
   const [downloadingTemplate, setDownloadingTemplate] = useState(false);
   const [attachmentFiles, setAttachmentFiles] = useState([]);
@@ -55,7 +53,14 @@ const EmploymentUploadPage = () => {
       });
 
       if (response.data.success) {
-        setUploadHistory(response.data.data);
+        const savedUploads = (response.data.data || []).filter((upload) => {
+          const status = String(upload.status || "").toLowerCase();
+          if (["processing", "failed", "error"].includes(status)) return false;
+          const processed = Number(upload.records_processed || 0);
+          const failed = Number(upload.records_failed || 0);
+          return processed > 0 || failed === 0;
+        });
+        setUploadHistory(savedUploads);
         setTotalPages(response.data.pagination.totalPages);
       }
     } catch (error) {
@@ -219,28 +224,6 @@ const EmploymentUploadPage = () => {
       }
     } finally {
       setDownloadingTemplate(false);
-    }
-  };
-
-  // View upload details with errors
-  const handleViewDetails = async (upload) => {
-    try {
-      const response = await axios.get(
-        `/api/v1/employment/uploads/${upload.id}`,
-        {
-          headers: {
-            Authorization: `Bearer ${localStorage.getItem("token")}`,
-          },
-        },
-      );
-
-      if (response.data.success) {
-        setSelectedUpload(response.data.data);
-        setShowErrorModal(true);
-      }
-    } catch (error) {
-      console.error("Error fetching upload details:", error);
-      toast.error("Failed to load upload details");
     }
   };
 
@@ -706,9 +689,7 @@ const EmploymentUploadPage = () => {
                       "File Name",
                       "Total",
                       "Processed",
-                      "Failed",
                       "Status",
-                      "Actions",
                     ].map((h) => (
                       <th
                         key={h}
@@ -742,9 +723,6 @@ const EmploymentUploadPage = () => {
                         <td className="px-4 py-3 font-semibold text-green-600">
                           {upload.records_processed}
                         </td>
-                        <td className="px-4 py-3 font-semibold text-red-500">
-                          {upload.records_failed}
-                        </td>
                         <td className="px-4 py-3">
                           <span
                             className={`inline-flex px-2.5 py-0.5 rounded-full text-xs font-semibold ${statusBadge(upload.status)}`}
@@ -752,21 +730,11 @@ const EmploymentUploadPage = () => {
                             {upload.status}
                           </span>
                         </td>
-                        <td className="px-4 py-3">
-                          {upload.records_failed > 0 && (
-                            <button
-                              onClick={() => handleViewDetails(upload)}
-                              className="text-xs font-semibold text-red-600 hover:text-red-800 border border-red-200 hover:border-red-400 rounded-lg px-3 py-1 transition-colors"
-                            >
-                              View Errors
-                            </button>
-                          )}
-                        </td>
                       </tr>
                     ))
                   ) : (
                     <tr>
-                      <td colSpan="7" className="px-4 py-16 text-center">
+                      <td colSpan="5" className="px-4 py-16 text-center">
                         <ClockIcon className="w-12 h-12 mx-auto mb-3 text-gray-300" />
                         <p className="text-sm font-medium text-gray-500">
                           No upload history yet
@@ -806,97 +774,6 @@ const EmploymentUploadPage = () => {
           </div>
         )}
 
-        {/* ── Error Details Modal ── */}
-        {showErrorModal && selectedUpload && (
-          <div
-            className="fixed inset-0 bg-black/50 flex items-center justify-center z-50"
-            onClick={() => setShowErrorModal(false)}
-          >
-            <div
-              className="bg-white rounded-2xl shadow-xl w-full max-w-2xl max-h-[80vh] overflow-hidden flex flex-col mx-4"
-              onClick={(e) => e.stopPropagation()}
-            >
-              {/* Modal header */}
-              <div className="px-6 py-4 border-b border-gray-200 flex items-center justify-between">
-                <div>
-                  <h3 className="font-semibold text-gray-900">Upload Errors</h3>
-                  <p className="text-xs text-gray-500 mt-0.5 truncate max-w-sm">
-                    {selectedUpload.file_name}
-                  </p>
-                </div>
-                <button
-                  onClick={() => setShowErrorModal(false)}
-                  className="text-gray-400 hover:text-gray-600 transition-colors"
-                >
-                  <XMarkIcon className="w-5 h-5" />
-                </button>
-              </div>
-
-              {/* Summary */}
-              <div className="px-6 py-3 bg-gray-50 border-b border-gray-200 flex gap-6 text-sm">
-                <span className="text-gray-600">
-                  Total: <strong>{selectedUpload.total_records}</strong>
-                </span>
-                <span className="text-green-600">
-                  Processed: <strong>{selectedUpload.records_processed}</strong>
-                </span>
-                <span className="text-red-500">
-                  Failed: <strong>{selectedUpload.records_failed}</strong>
-                </span>
-              </div>
-
-              {/* Error table */}
-              <div className="overflow-auto flex-1">
-                {selectedUpload.error_log &&
-                selectedUpload.error_log.length > 0 ? (
-                  <table className="w-full text-sm">
-                    <thead className="bg-gray-50 sticky top-0 border-b border-gray-200">
-                      <tr>
-                        {["Row", "Student ID", "Error"].map((h) => (
-                          <th
-                            key={h}
-                            className="px-4 py-2.5 text-left text-xs font-semibold text-gray-500 uppercase tracking-wide"
-                          >
-                            {h}
-                          </th>
-                        ))}
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-gray-100">
-                      {selectedUpload.error_log.map((err, idx) => (
-                        <tr key={idx}>
-                          <td className="px-4 py-2.5 text-gray-600">
-                            {err.row}
-                          </td>
-                          <td className="px-4 py-2.5 text-gray-600">
-                            {err.student_id}
-                          </td>
-                          <td className="px-4 py-2.5 text-red-600">
-                            {err.error}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                ) : (
-                  <p className="px-6 py-8 text-sm text-gray-400 text-center">
-                    No errors found.
-                  </p>
-                )}
-              </div>
-
-              {/* Footer */}
-              <div className="px-6 py-4 border-t border-gray-200 flex justify-end">
-                <button
-                  onClick={() => setShowErrorModal(false)}
-                  className="px-4 py-2 text-sm font-semibold bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg transition-colors"
-                >
-                  Close
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
       </div>
     </MainLayout>
   );

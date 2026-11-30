@@ -48,7 +48,6 @@ const PartnerHistoryTab = ({
   handleDeleteConfirm,
   handleDeleteCancel,
   handleDownloadEmploymentFile,
-  handleViewEmploymentErrors,
   handleViewEmploymentAttachments,
   handleTabChange,
   fetchUploads,
@@ -329,7 +328,7 @@ const PartnerHistoryTab = ({
                       <td className="px-6 py-4 whitespace-nowrap text-sm">
                         <div className="flex items-center gap-3">
                           {upload.upload_type === "employment" ? (
-                            // Employment uploads: Download + Attachments (if any) + View Errors (if any)
+                            // Employment uploads that saved: Download + Attachments
                             <>
                               <button
                                 onClick={() =>
@@ -353,17 +352,6 @@ const PartnerHistoryTab = ({
                                   Attachments
                                 </button>
                               )}
-                              {upload.records_failed &&
-                              upload.records_failed > 0 ? (
-                                <button
-                                  onClick={() =>
-                                    handleViewEmploymentErrors(upload)
-                                  }
-                                  className="text-destructive hover:text-destructive/80 font-medium"
-                                >
-                                  View Errors ({upload.records_failed})
-                                </button>
-                              ) : null}
                             </>
                           ) : (
                             // Student uploads: Show Download and Delete buttons

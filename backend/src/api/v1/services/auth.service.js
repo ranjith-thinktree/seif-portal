@@ -284,13 +284,6 @@ class AuthService {
       throw new NotFoundError('User not found');
     }
 
-    // ESSCI users cannot change their own password
-    if (user.role === 'ESSCI') {
-      throw new AuthenticationError(
-        'ESSCI users cannot change their password. Please contact your administrator for assistance.'
-      );
-    }
-
     // Verify current password
     console.log('[AUTH_SERVICE] Verifying current password');
     const isPasswordValid = await this.comparePasswordAllowingPaste(

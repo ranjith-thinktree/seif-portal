@@ -111,6 +111,108 @@ const checkDuplicateBatches = async (partnerId, centerMap) => {
   }
 };
 
+const studentDuplicateKey = (centerId, student) =>
+  [
+    normalizeText(centerId),
+    normalizeText(student.course_name),
+    normalizeText(student.student_name),
+    normalizeDate(student.date_of_birth),
+  ].join('|');
+
+/**
+ * Duplicate students inside the file, already approved, or already sitting
+ * in another upload that was actually saved. Checked before a history row is created.
+ */
+const findDuplicateStudentErrors = async (partnerId, centerMap) => {
+  const errors = [];
+  const seenInFile = new Set();
+
+  const [approvedRows] = await pool.query(
+    `SELECT s.student_name, s.course_name, s.date_of_birth, c.center_id
+     FROM students s
+     INNER JOIN centers c ON c.id = s.center_id
+     WHERE s.partner_id = ?`,
+    [partnerId]
+  );
+
+  const [pendingRows] = await pool.query(
+    `SELECT us.student_name, us.course_name, us.date_of_birth, us.csv_center_id, du.file_name
+     FROM uploaded_students us
+     INNER JOIN data_uploads du ON du.id = us.data_upload_id
+     WHERE us.partner_id = ? AND du.deleted_at IS NULL`,
+    [partnerId]
+  );
+
+  const approvedKeys = new Set(
+    approvedRows.map((row) => studentDuplicateKey(row.center_id, row))
+  );
+  const pendingFileByKey = new Map();
+  pendingRows.forEach((row) => {
+    const key = studentDuplicateKey(row.csv_center_id, row);
+    if (!pendingFileByKey.has(key)) {
+      pendingFileByKey.set(key, row.file_name);
+    }
+  });
+
+  for (const [csvCenterId, centerData] of centerMap) {
+    for (const [, batchData] of centerData.batches) {
+      for (const student of batchData.students || []) {
+        const key = studentDuplicateKey(csvCenterId, student);
+        const studentName = student.student_name || 'Unknown';
+        const courseName = student.course_name || 'Unknown';
+
+        if (seenInFile.has(key)) {
+          errors.push(
+            `Duplicate student in this file: "${studentName}" for course "${courseName}" in center "${csvCenterId}" appears more than once.`
+          );
+          continue;
+        }
+        seenInFile.add(key);
+
+        if (approvedKeys.has(key)) {
+          errors.push(
+            `Student "${studentName}" is already approved for course "${courseName}" in center "${csvCenterId}". Duplicate records are not allowed.`
+          );
+          continue;
+        }
+
+        if (pendingFileByKey.has(key)) {
+          errors.push(
+            `Student "${studentName}" for course "${courseName}" in center "${csvCenterId}" is already in upload "${pendingFileByKey.get(key)}". Duplicate records are not allowed.`
+          );
+        }
+      }
+    }
+  }
+
+  return errors;
+};
+
+/**
+ * Remove an upload that never finished saving, so it cannot appear in history.
+ */
+const discardFailedDataUpload = async (uploadId) => {
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    await connection.query(
+      `DELETE FROM notifications
+       WHERE related_entity_type = 'data_upload' AND related_entity_id = ?`,
+      [uploadId]
+    );
+    await connection.query('DELETE FROM uploaded_students WHERE data_upload_id = ?', [uploadId]);
+    await connection.query('DELETE FROM uploaded_batches WHERE data_upload_id = ?', [uploadId]);
+    await connection.query('DELETE FROM uploaded_centers WHERE data_upload_id = ?', [uploadId]);
+    await connection.query('DELETE FROM data_uploads WHERE id = ?', [uploadId]);
+    await connection.commit();
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+};
+
 const normalizeText = (value) =>
   String(value || '')
     .trim()
@@ -119,6 +221,14 @@ const normalizeText = (value) =>
 const normalizeDate = (value) => {
   if (!value) {
     return '';
+  }
+
+  if (value instanceof Date && !Number.isNaN(value.getTime())) {
+    return [
+      value.getFullYear(),
+      String(value.getMonth() + 1).padStart(2, '0'),
+      String(value.getDate()).padStart(2, '0'),
+    ].join('-');
   }
 
   const text = String(value).trim();
@@ -244,10 +354,11 @@ const findDuplicateUpload = async (partnerId, fileName, centerMap) => {
   try {
     const [uploads] = await connection.query(
       `SELECT id, file_name, status, created_at, reviewed_at
-       FROM data_uploads
-       WHERE partner_id = ?
-         AND deleted_at IS NULL
-         AND LOWER(TRIM(file_name)) = ?`,
+       FROM data_uploads du
+       WHERE du.partner_id = ?
+         AND du.deleted_at IS NULL
+         AND LOWER(TRIM(du.file_name)) = ?
+         AND EXISTS (SELECT 1 FROM uploaded_students us WHERE us.data_upload_id = du.id)`,
       [partnerId, normalizeText(fileName)]
     );
 
@@ -585,7 +696,11 @@ const getPartnerUploads = async (partnerId, page = 1, limit = 10, filters = {}) 
     const validLimit = parseInt(limit);
     const validOffset = parseInt(offset);
 
-    const conditions = ['du.partner_id = ?', 'du.deleted_at IS NULL'];
+    const conditions = [
+      'du.partner_id = ?',
+      'du.deleted_at IS NULL',
+      'EXISTS (SELECT 1 FROM uploaded_students us WHERE us.data_upload_id = du.id)',
+    ];
     const params = [partnerId];
 
     if (filters.status) {
@@ -713,9 +828,17 @@ const getAllUploadsForAdmin = async (status = null, page = 1, limit = 10, filter
   try {
     const offset = (page - 1) * limit;
 
-    const studentConditions = ['du.deleted_at IS NULL'];
+    const studentConditions = [
+      'du.deleted_at IS NULL',
+      'EXISTS (SELECT 1 FROM uploaded_students us WHERE us.data_upload_id = du.id)',
+    ];
     const studentParams = [];
-    const employmentConditions = ['eu.deleted_at IS NULL'];
+    const employmentConditions = [
+      'eu.deleted_at IS NULL',
+      "eu.status <> 'processing'",
+      `(IFNULL(eu.records_processed, 0) > 0
+        OR EXISTS (SELECT 1 FROM uploaded_employment ue WHERE ue.employment_upload_id = eu.id))`,
+    ];
     const employmentParams = [];
 
     if (status) {
@@ -1865,6 +1988,8 @@ module.exports = {
   getPartnerById,
   getPartnerActiveCenters,
   checkDuplicateBatches,
+  findDuplicateStudentErrors,
+  discardFailedDataUpload,
   getNextVersionNumber,
   createDataUpload,
   saveUploadedData,

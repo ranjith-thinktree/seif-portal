@@ -1,6 +1,14 @@
 const db = require('../../../database/connection');
 const { v4: uuidv4 } = require('uuid');
 
+/** Prepared statements reject ISO strings such as 2026-11-26T10:30:33.252Z. */
+function toMysqlDate(value) {
+  if (value == null || value === '') return value;
+  if (value instanceof Date) return value;
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? value : parsed;
+}
+
 /**
  * Scheduled Notification Service
  * Handles scheduled refurbishment notifications with auto-send capability
@@ -57,7 +65,7 @@ class ScheduledNotificationService {
       id,
       partnerId,
       centerId,
-      scheduledAt,
+      toMysqlDate(scheduledAt),
       frequency,
       customIntervalDays,
       maxOccurrences,
@@ -235,7 +243,7 @@ class ScheduledNotificationService {
 
     if (scheduledAt !== undefined) {
       setClause.push('scheduled_at = ?');
-      params.push(scheduledAt);
+      params.push(toMysqlDate(scheduledAt));
     }
 
     if (frequency !== undefined) {
@@ -440,7 +448,8 @@ class ScheduledNotificationService {
       const result = await RefurbishmentService.sendRefurbishmentNotification(
         notification.center_id,
         notification.partner_id,
-        notification.message
+        notification.message,
+        notificationId
       );
 
       const notifId = result.notificationId || null;

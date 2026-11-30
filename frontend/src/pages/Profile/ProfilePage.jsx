@@ -191,41 +191,24 @@ const ProfilePage = () => {
                 <CardTitle>Security</CardTitle>
               </CardHeader>
               <CardContent className="space-y-4">
-                {role !== "ESSCI" ? (
-                  <>
-                    <p className="text-sm text-muted-foreground">
-                      Keep your account secure by updating your password
-                      regularly.
-                    </p>
-                    <button
-                      onClick={handleChangePassword}
-                      className="
-                        w-full flex items-center justify-center gap-2
-                        px-4 py-3
-                        bg-primary-500 hover:bg-primary-600
-                        text-white font-semibold rounded-lg
-                        transition-all duration-200
-                        focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2
-                      "
-                    >
-                      <KeyIcon className="h-5 w-5" />
-                      <span>Change Password</span>
-                    </button>
-                  </>
-                ) : (
-                  <div className="text-sm text-muted-foreground space-y-3">
-                    <p className="flex items-start gap-2">
-                      <span className="text-orange-500 font-bold">ℹ️</span>
-                      <span>
-                        ESSCI users cannot change their password directly.
-                      </span>
-                    </p>
-                    <p className="pl-6 text-xs">
-                      Please contact your system administrator if you need to
-                      reset your password.
-                    </p>
-                  </div>
-                )}
+                <p className="text-sm text-muted-foreground">
+                  Keep your account secure by updating your password
+                  regularly.
+                </p>
+                <button
+                  onClick={handleChangePassword}
+                  className="
+                    w-full flex items-center justify-center gap-2
+                    px-4 py-3
+                    bg-primary-500 hover:bg-primary-600
+                    text-white font-semibold rounded-lg
+                    transition-all duration-200
+                    focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2
+                  "
+                >
+                  <KeyIcon className="h-5 w-5" />
+                  <span>Change Password</span>
+                </button>
               </CardContent>
             </Card>
 

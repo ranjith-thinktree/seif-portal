@@ -257,7 +257,13 @@ class EmploymentService {
       const partnerUuid = convertToUUID(partnerId);
       const offset = (page - 1) * limit;
 
-      const conditions = ['eu.partner_id = ?'];
+      const conditions = [
+        'eu.partner_id = ?',
+        'eu.deleted_at IS NULL',
+        "eu.status NOT IN ('processing', 'failed', 'error')",
+        `(IFNULL(eu.records_processed, 0) > 0
+          OR EXISTS (SELECT 1 FROM uploaded_employment ue WHERE ue.employment_upload_id = eu.id))`,
+      ];
       const params = [partnerUuid];
 
       if (status) {
@@ -286,8 +292,10 @@ class EmploymentService {
       const validLimit = parseInt(limit);
       const validOffset = parseInt(offset);
       const [uploads] = await db.pool.query(
-        `SELECT 
-          eu.*,
+        `SELECT
+          eu.id, eu.partner_id, eu.file_name, eu.file_url, eu.total_records,
+          eu.records_processed, eu.status, eu.review_status, eu.version,
+          eu.created_at, eu.reviewed_at, eu.uploaded_by, eu.processed_at,
           u.full_name as uploaded_by_name,
           r.full_name as reviewed_by_name
         FROM employment_uploads eu

@@ -662,7 +662,12 @@ class RefurbishmentController {
       // rather than waiting for the MySQL Event + cron (which may take up to 5+ minutes).
       if (effectiveAutoSend && effectiveFrequency === 'instant' && sendImmediately === true) {
         try {
-          await RefurbishmentService.sendRefurbishmentNotification(centerId, partnerId, message);
+          await RefurbishmentService.sendRefurbishmentNotification(
+            centerId,
+            partnerId,
+            message,
+            result.id
+          );
           await ScheduledNotificationService.markImmediatelySent(result.id);
           console.log(
             `[RefurbishmentController] Instant notification sent immediately to partner ${partnerId} for center ${centerId}`

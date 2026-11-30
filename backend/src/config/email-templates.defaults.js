@@ -8,6 +8,25 @@
  */
 module.exports = [
   {
+    key: 'refurbishment.sent_admin',
+    name: 'Refurbishment – Request sent (to admin)',
+    category: 'Refurbishment',
+    audience: 'admin',
+    subject: 'Refurbishment request sent to {{partnerName}}',
+    body: `Dear Admin,
+
+A refurbishment / upgradation request was sent to the partner.
+
+Details:
+• Partner Name: {{partnerName}}
+• Center Name: {{centerName}}
+• Sent On: {{date}}
+
+The partner has been notified in the portal Inbox. You can track this from Inbox and from Refurbishment → Requests.
+
+Regards`,
+  },
+  {
     key: 'refurbishment.eligible_partner',
     name: 'Refurbishment – Eligible center (to partner)',
     category: 'Refurbishment',
@@ -131,6 +150,21 @@ We are pleased to inform you that the refurbishment and upgradation activities h
 Kindly let us know if any additional information or documentation is required.
 
 Thank you for your support.`,
+  },
+  {
+    key: 'refurbishment.completed_partner',
+    name: 'Refurbishment – Completed (to partner)',
+    category: 'Refurbishment',
+    audience: 'partner',
+    subject: 'Refurbishment & Upgradation Work Completed',
+    body: `Dear {{partnerName}},
+
+The refurbishment and upgradation work for {{centerName}} has been marked completed on {{date}}.
+
+Please sign in to the portal Inbox if any acknowledgment or follow-up is still required.
+
+Regards,
+{{adminName}}`,
   },
   {
     key: 'refurbishment.ack_partner',

@@ -172,7 +172,8 @@ class CronService {
             await RefurbishmentServiceDirect.sendRefurbishmentNotification(
               srn.center_id,
               srn.partner_id,
-              srn.message
+              srn.message,
+              srn.id
             );
             await ScheduledNotificationServiceDirect.markImmediatelySent(srn.id);
             console.log(`[CronService] ✅ Dispatched overdue notification ${srn.id}`);
@@ -271,7 +272,8 @@ class CronService {
     const result = await RefurbishmentService.sendRefurbishmentNotification(
       queueItem.center_id,
       queueItem.partner_id,
-      queueItem.message
+      queueItem.message,
+      queueItem.scheduled_notification_id
     );
 
     const executionId = uuidv4();
