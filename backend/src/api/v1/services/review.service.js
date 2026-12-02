@@ -643,11 +643,12 @@ class ReviewService {
       );
 
       // ── Pre-flight duplicate scan ─────────────────────────────────────────
-      // Block the entire approval if any student already exists in production
-      // with the same partner + center + course + name + date_of_birth.
-      // A different course for the same student IS allowed (per-enrollment IDs).
+      // Block approval only when center + batch + course + name + date of birth
+      // already exist together. A different batch or course is a new record.
+      const batchNumberById = new Map(batches.map((batch) => [batch.id, batch.batch_number]));
       const duplicateConflicts = [];
       for (const student of students) {
+        const batchNumber = batchNumberById.get(student.uploaded_batch_id) || '';
         const [existing] = await connection.query(
           `SELECT s.partner_student_id, b.batch_number, c.center_id AS center_code
            FROM students s
@@ -655,6 +656,7 @@ class ReviewService {
            LEFT JOIN centers c ON c.id = s.center_id
            WHERE s.partner_id = ?
              AND s.center_id = ?
+             AND LOWER(b.batch_number) = LOWER(?)
              AND LOWER(s.course_name) = LOWER(?)
              AND LOWER(s.student_name) = LOWER(?)
              AND s.date_of_birth = ?
@@ -662,6 +664,7 @@ class ReviewService {
           [
             center.partner_id,
             approvedCenterId,
+            batchNumber,
             student.course_name,
             student.student_name,
             student.date_of_birth,

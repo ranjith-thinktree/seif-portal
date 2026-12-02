@@ -305,7 +305,8 @@ class EmailService {
    * @returns {Promise<Object>} Email result
    */
   async sendPartnerWelcomeEmail(partnerData) {
-    const { email, name, partnerId, tempPassword, isResend = false } = partnerData;
+    const { email, name, partnerId, tempPassword, isResend = false, roleLabel = 'portal' } = partnerData;
+    const accountPhrase = partnerId ? 'partner account' : `${roleLabel} account`;
     const esc = (value) =>
       String(value ?? '')
         .replace(/&/g, '&amp;')
@@ -363,17 +364,21 @@ class EmailService {
             <h2>Dear ${esc(name)},</h2>
             <p>${
               isResend
-                ? 'Your administrator has generated new login credentials for your partner account.'
+                ? `Your administrator has generated new login credentials for your ${esc(accountPhrase)}.`
                 : "Your partner account has been successfully created by our administrator. We're excited to have you on board!"
             }</p>
             ${resendNoticeHtml}
             
             <div class="credentials">
               <h3>Your Login Credentials</h3>
-              <div class="credential-item">
+              ${
+                partnerId
+                  ? `<div class="credential-item">
                 <span class="credential-label">Partner ID:</span>
                 <span class="credential-value">${esc(partnerId)}</span>
-              </div>
+              </div>`
+                  : ''
+              }
               <div class="credential-item">
                 <span class="credential-label">Email:</span>
                 <span class="credential-value">${esc(email)}</span>
@@ -443,10 +448,9 @@ Welcome to SEIF Portal!
 
 Dear ${name},
 
-${isResend ? 'New login credentials have been generated for your partner account.' : 'Your partner account has been successfully created.'} Here are your login credentials:
+${isResend ? `New login credentials have been generated for your ${accountPhrase}.` : 'Your partner account has been successfully created.'} Here are your login credentials:
 ${resendNoticeText}
-Partner ID: ${partnerId}
-Email: ${email}
+${partnerId ? `Partner ID: ${partnerId}\n` : ''}Email: ${email}
 Temporary Password: ${tempPassword}
 
 IMPORTANT: You must reset your password within 48 hours for security reasons.

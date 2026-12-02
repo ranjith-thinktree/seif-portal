@@ -222,9 +222,21 @@ class UserService {
     return { message: 'Password reset successfully. User must change password on next login.' };
   }
 
+  static roleLabel(role) {
+    const labels = {
+      SUPER_ADMIN: 'Super Admin',
+      ADMIN: 'Admin',
+      PARTNER: 'Partner',
+      ESSCI: 'ESSCI',
+      SEIF_READONLY: 'SEIF Readonly',
+      SEIF_READONLY_DOWNLOAD: 'SEIF Readonly + Download',
+    };
+    return labels[role] || 'portal';
+  }
+
   /**
-   * Resend credentials for a linked partner user.
-   * Generates a new temporary password every time and emails it to the partner.
+   * Generate a new temporary password and email it.
+   * Works for every portal role. Partner emails still include the partner id.
    */
   static async resendCredentials(id, adminId) {
     const user = await UserModel.findById(id);
@@ -232,26 +244,36 @@ class UserService {
       throw new NotFoundError('User not found');
     }
 
-    if (user.role !== 'PARTNER') {
-      throw new ValidationError('Resend credentials is only available for PARTNER users');
+    let email = user.email;
+    let name = user.full_name || user.email;
+    let partnerCode = null;
+
+    if (user.role === 'PARTNER') {
+      if (!user.partner_id) {
+        throw new ValidationError('PARTNER user is not linked to a partner');
+      }
+
+      const [partners] = await db.query(
+        `SELECT id, partner_id, name, contact_email
+         FROM partners
+         WHERE id = ?`,
+        [user.partner_id]
+      );
+
+      if (!partners.length) {
+        throw new NotFoundError('Linked partner not found');
+      }
+
+      const partner = partners[0];
+      email = user.email || partner.contact_email;
+      name = partner.name || name;
+      partnerCode = partner.partner_id;
     }
 
-    if (!user.partner_id) {
-      throw new ValidationError('PARTNER user is not linked to a partner');
+    if (!email) {
+      throw new ValidationError('This user does not have an email address');
     }
 
-    const [partners] = await db.query(
-      `SELECT id, partner_id, name, contact_email
-       FROM partners
-       WHERE id = ?`,
-      [user.partner_id]
-    );
-
-    if (!partners.length) {
-      throw new NotFoundError('Linked partner not found');
-    }
-
-    const partner = partners[0];
     const tempPassword = this.generateTempPassword();
     const salt = await bcrypt.genSalt(10);
     const passwordHash = await bcrypt.hash(tempPassword, salt);
@@ -261,22 +283,25 @@ class UserService {
 
     try {
       await emailService.sendPartnerWelcomeEmail({
-        email: user.email || partner.contact_email,
-        name: partner.name,
-        partnerId: partner.partner_id,
+        email,
+        name,
+        partnerId: partnerCode,
+        roleLabel: this.roleLabel(user.role),
         tempPassword,
         isResend: true,
       });
 
       return {
-        email: user.email || partner.contact_email,
-        partnerId: partner.partner_id,
+        email,
+        role: user.role,
+        ...(partnerCode ? { partnerId: partnerCode } : {}),
       };
     } catch (error) {
       console.error('[UserService] resendCredentials email failure:', error);
       return {
-        email: user.email || partner.contact_email,
-        partnerId: partner.partner_id,
+        email,
+        role: user.role,
+        ...(partnerCode ? { partnerId: partnerCode } : {}),
         temporaryPassword: tempPassword,
         warning: 'Email service failed. Share the generated temporary password manually.',
       };

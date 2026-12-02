@@ -612,14 +612,12 @@ const UserManagementPage = () => {
                       Reset Password
                     </DropdownMenuItem>
 
-                    {user.role === "PARTNER" && (
-                      <DropdownMenuItem
-                        onClick={() => handleResendCredentials(user)}
-                      >
-                        <Mail className="w-4 h-4 mr-2" />
-                        Send New Credentials
-                      </DropdownMenuItem>
-                    )}
+                    <DropdownMenuItem
+                      onClick={() => handleResendCredentials(user)}
+                    >
+                      <Mail className="w-4 h-4 mr-2" />
+                      Send New Credentials
+                    </DropdownMenuItem>
 
                     <DropdownMenuSeparator />
 

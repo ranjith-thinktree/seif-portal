@@ -79,7 +79,7 @@ router.post('/:id/reset-password', UserController.resetPassword);
 
 /**
  * @route   POST /api/v1/users/:id/resend-credentials
- * @desc    Generate a new temporary password and email it to a partner user
+ * @desc    Generate a new temporary password and email it to any user
  * @access  Admin, Super Admin
  */
 router.post('/:id/resend-credentials', UserController.resendCredentials);

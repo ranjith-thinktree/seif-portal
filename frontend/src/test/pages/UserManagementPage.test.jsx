@@ -399,20 +399,27 @@ describe("UserManagementPage", () => {
       );
     });
 
-    it("shows Send New Credentials only for partner users and calls resendUserCredentials", async () => {
+    it("shows Send New Credentials for every role and calls resendUserCredentials", async () => {
       resendUserCredentials.mockResolvedValue({ success: true, data: {} });
       render(<UserManagementPage />);
       await waitFor(() => expect(getUsers).toHaveBeenCalled());
 
-      const actionCell = await openRowMenu(1);
-      const resendItem = within(actionCell).getByText("Send New Credentials");
-      expect(resendItem).toBeInTheDocument();
+      const adminCell = await openRowMenu(0);
+      expect(
+        within(adminCell).getByText("Send New Credentials"),
+      ).toBeInTheDocument();
 
-      fireEvent.click(resendItem);
+      const partnerCell = await openRowMenu(1);
+      fireEvent.click(within(partnerCell).getByText("Send New Credentials"));
 
       await waitFor(() =>
         expect(resendUserCredentials).toHaveBeenCalledWith("user-2"),
       );
+
+      const readonlyCell = await openRowMenu(2);
+      expect(
+        within(readonlyCell).getByText("Send New Credentials"),
+      ).toBeInTheDocument();
     });
   });
 

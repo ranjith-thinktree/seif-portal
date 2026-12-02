@@ -216,7 +216,7 @@ class UserController {
   }
 
   /**
-   * Resend credentials for a partner user.
+   * Resend credentials for any portal user.
    * POST /api/v1/users/:id/resend-credentials
    */
   static async resendCredentials(req, res, next) {

@@ -111,9 +111,10 @@ const checkDuplicateBatches = async (partnerId, centerMap) => {
   }
 };
 
-const studentDuplicateKey = (centerId, student) =>
+const studentDuplicateKey = (centerId, batchNumber, student) =>
   [
     normalizeText(centerId),
+    normalizeText(batchNumber),
     normalizeText(student.course_name),
     normalizeText(student.student_name),
     normalizeDate(student.date_of_birth),
@@ -122,33 +123,37 @@ const studentDuplicateKey = (centerId, student) =>
 /**
  * Duplicate students inside the file, already approved, or already sitting
  * in another upload that was actually saved. Checked before a history row is created.
+ * A row is a duplicate only when center, batch, course, student name, and date of birth all match.
  */
 const findDuplicateStudentErrors = async (partnerId, centerMap) => {
   const errors = [];
   const seenInFile = new Set();
 
   const [approvedRows] = await pool.query(
-    `SELECT s.student_name, s.course_name, s.date_of_birth, c.center_id
+    `SELECT s.student_name, s.course_name, s.date_of_birth, c.center_id, b.batch_number
      FROM students s
      INNER JOIN centers c ON c.id = s.center_id
+     LEFT JOIN batches b ON b.id = s.batch_id
      WHERE s.partner_id = ?`,
     [partnerId]
   );
 
   const [pendingRows] = await pool.query(
-    `SELECT us.student_name, us.course_name, us.date_of_birth, us.csv_center_id, du.file_name
+    `SELECT us.student_name, us.course_name, us.date_of_birth, us.csv_center_id,
+            ub.batch_number, du.file_name
      FROM uploaded_students us
      INNER JOIN data_uploads du ON du.id = us.data_upload_id
+     LEFT JOIN uploaded_batches ub ON ub.id = us.uploaded_batch_id
      WHERE us.partner_id = ? AND du.deleted_at IS NULL`,
     [partnerId]
   );
 
   const approvedKeys = new Set(
-    approvedRows.map((row) => studentDuplicateKey(row.center_id, row))
+    approvedRows.map((row) => studentDuplicateKey(row.center_id, row.batch_number, row))
   );
   const pendingFileByKey = new Map();
   pendingRows.forEach((row) => {
-    const key = studentDuplicateKey(row.csv_center_id, row);
+    const key = studentDuplicateKey(row.csv_center_id, row.batch_number, row);
     if (!pendingFileByKey.has(key)) {
       pendingFileByKey.set(key, row.file_name);
     }
@@ -156,14 +161,15 @@ const findDuplicateStudentErrors = async (partnerId, centerMap) => {
 
   for (const [csvCenterId, centerData] of centerMap) {
     for (const [, batchData] of centerData.batches) {
+      const batchNumber = batchData.batchData?.batch_number || '';
       for (const student of batchData.students || []) {
-        const key = studentDuplicateKey(csvCenterId, student);
+        const key = studentDuplicateKey(csvCenterId, batchNumber, student);
         const studentName = student.student_name || 'Unknown';
         const courseName = student.course_name || 'Unknown';
 
         if (seenInFile.has(key)) {
           errors.push(
-            `Duplicate student in this file: "${studentName}" for course "${courseName}" in center "${csvCenterId}" appears more than once.`
+            `Duplicate student in this file: "${studentName}" for course "${courseName}" in center "${csvCenterId}", batch "${batchNumber}" appears more than once.`
           );
           continue;
         }
@@ -171,14 +177,14 @@ const findDuplicateStudentErrors = async (partnerId, centerMap) => {
 
         if (approvedKeys.has(key)) {
           errors.push(
-            `Student "${studentName}" is already approved for course "${courseName}" in center "${csvCenterId}". Duplicate records are not allowed.`
+            `Student "${studentName}" for course "${courseName}" in center "${csvCenterId}", batch "${batchNumber}" is already approved. Duplicate records are not allowed.`
           );
           continue;
         }
 
         if (pendingFileByKey.has(key)) {
           errors.push(
-            `Student "${studentName}" for course "${courseName}" in center "${csvCenterId}" is already in upload "${pendingFileByKey.get(key)}". Duplicate records are not allowed.`
+            `Student "${studentName}" for course "${courseName}" in center "${csvCenterId}", batch "${batchNumber}" is already in upload "${pendingFileByKey.get(key)}". Duplicate records are not allowed.`
           );
         }
       }
@@ -562,34 +568,38 @@ const saveUploadedData = async (dataUploadId, partnerId, centerMap) => {
 
         // Insert students with new fields
         for (const student of batchData.students) {
-          // Build duplicate fingerprint: partner + center + course + name + dob
+          const batchNumber = batchData.batchData?.batch_number || '';
+          // Duplicate only when center + batch + course + name + dob all match
           const dupKey = [
             partnerId,
             csvCenterId,
+            batchNumber.trim().toLowerCase(),
             (student.course_name || '').trim().toLowerCase(),
             (student.student_name || '').trim().toLowerCase(),
             student.date_of_birth || '',
           ].join('|');
 
-          // Reject intra-file duplicates (same student+course appears twice in this upload)
           if (seenInUpload.has(dupKey)) {
             errors.push(
-              `Duplicate student in upload: "${student.student_name}" for course "${student.course_name}" in center "${csvCenterId}" appears more than once.`
+              `Duplicate student in upload: "${student.student_name}" for course "${student.course_name}" in center "${csvCenterId}", batch "${batchNumber}" appears more than once.`
             );
             continue;
           }
           seenInUpload.add(dupKey);
 
-          // Reject if this student+course already exists in the approved students table
           const [existingApproved] = await connection.query(
-            `SELECT id FROM students
-             WHERE partner_id = ? AND center_id = ?
-               AND LOWER(course_name) = LOWER(?)
-               AND LOWER(student_name) = LOWER(?)
-               AND date_of_birth = ?`,
+            `SELECT s.id
+             FROM students s
+             LEFT JOIN batches b ON b.id = s.batch_id
+             WHERE s.partner_id = ? AND s.center_id = ?
+               AND LOWER(b.batch_number) = LOWER(?)
+               AND LOWER(s.course_name) = LOWER(?)
+               AND LOWER(s.student_name) = LOWER(?)
+               AND s.date_of_birth = ?`,
             [
               partnerId,
               approvedCenterId,
+              batchNumber,
               student.course_name,
               student.student_name,
               student.date_of_birth,
@@ -597,7 +607,7 @@ const saveUploadedData = async (dataUploadId, partnerId, centerMap) => {
           );
           if (existingApproved.length > 0) {
             errors.push(
-              `Student "${student.student_name}" is already approved for course "${student.course_name}" in center "${csvCenterId}". Duplicate records are not allowed.`
+              `Student "${student.student_name}" for course "${student.course_name}" in center "${csvCenterId}", batch "${batchNumber}" is already approved. Duplicate records are not allowed.`
             );
             continue;
           }
@@ -1070,9 +1080,8 @@ const approveUpload = async (uploadId, reviewedBy, remarks = null) => {
     );
 
     // ── Pre-flight duplicate scan ─────────────────────────────────────────────
-    // Check every staged student against already-approved records BEFORE writing
-    // anything. If any conflict is found, block the entire approval and report
-    // the exact rows so the partner can correct and resubmit.
+    // A student is a duplicate only when center, batch, course, name, and date
+    // of birth all match an approved record. Anything else is a new enrollment.
     const duplicateConflicts = [];
     for (const center of centers) {
       const approvedCenterIdPre = center.approved_center_id;
@@ -1094,6 +1103,7 @@ const approveUpload = async (uploadId, reviewedBy, remarks = null) => {
              LEFT JOIN centers c ON c.id = s.center_id
              WHERE s.partner_id = ?
                AND s.center_id = ?
+               AND LOWER(b.batch_number) = LOWER(?)
                AND LOWER(s.course_name) = LOWER(?)
                AND LOWER(s.student_name) = LOWER(?)
                AND s.date_of_birth = ?
@@ -1101,6 +1111,7 @@ const approveUpload = async (uploadId, reviewedBy, remarks = null) => {
             [
               student.partner_id,
               approvedCenterIdPre,
+              batch.batch_number,
               student.course_name,
               student.student_name,
               student.date_of_birth,
